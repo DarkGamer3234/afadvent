@@ -28,6 +28,69 @@ function loadData() {
 function saveData() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(configs, null, 2));
 }
+const RUX_API_URL = String(process.env.RUX_API_URL || "").replace(/\/+$/, "");
+const RUX_API_KEY = String(process.env.RUX_API_KEY || "");
+async function ruxSnowflakeRequest(payload) {
+  if (!RUX_API_URL || !RUX_API_KEY) throw new Error("Frost is not linked to Rux yet. Set RUX_API_URL and RUX_API_KEY in Frost's environment variables.");
+  const response = await fetch(RUX_API_URL + "/api/internal/snowflakes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-rux-api-key": RUX_API_KEY },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok) throw new Error(data.error || "Rux could not process the Snowflake request.");
+  return data;
+}
+async function importLegacyBalance(guildId, userId, guildConfig) {
+  guildConfig.balances ||= {};
+  guildConfig.ruxImported ||= {};
+  if (guildConfig.ruxImported[userId]) return;
+  const legacy = Math.max(0, Math.floor(Number(guildConfig.balances[userId]) || 0));
+  if (legacy) {
+    await ruxSnowflakeRequest({
+      operation: "adjust", guildId, userId, amount: legacy,
+      transactionId: "frost-legacy-import-" + guildId + "-" + userId,
+      reason: "One-time migration of the old Frost Snowflake balance"
+    });
+    guildConfig.balances[userId] = 0;
+  }
+  guildConfig.ruxImported[userId] = true;
+  saveData();
+}
+async function getSharedBalance(guildId, userId, guildConfig) {
+  await importLegacyBalance(guildId, userId, guildConfig);
+  const result = await ruxSnowflakeRequest({ operation: "balance", guildId, userId });
+  return result.balance;
+}
+async function adjustSharedBalance(guildId, userId, amount, transactionId, reason, guildConfig) {
+  await importLegacyBalance(guildId, userId, guildConfig);
+  return ruxSnowflakeRequest({ operation: "adjust", guildId, userId, amount, transactionId, reason });
+}
+async function purchaseShopItem(interaction, guildConfig, item) {
+  await interaction.deferReply({ ephemeral: true });
+  let charged = false;
+  try {
+    const role = await interaction.guild.roles.fetch(item.roleId).catch(() => null);
+    const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe();
+    if (!role || role.managed || role.position >= botMember.roles.highest.position) return interaction.editReply("That role is unavailable. Please contact a server admin.");
+    const member = await interaction.guild.members.fetch(interaction.user.id);
+    if (member.roles.cache.has(role.id)) return interaction.editReply("You already have this role; you haven't been charged.");
+    const purchaseId = "frost-shop-" + interaction.guildId + "-" + interaction.id;
+    const result = await adjustSharedBalance(interaction.guildId, interaction.user.id, -item.cost, purchaseId, "Frost shop purchase: " + item.name, guildConfig);
+    charged = true;
+    try {
+      await member.roles.add(role, "Frost shop purchase using Rux Snowflakes");
+    } catch (roleError) {
+      await adjustSharedBalance(interaction.guildId, interaction.user.id, item.cost, purchaseId + "-refund", "Refund: Frost role assignment failed", guildConfig);
+      charged = false;
+      throw roleError;
+    }
+    return interaction.editReply("Purchase complete! You received **" + role.name + "** for ❄️ " + item.cost + " Snowflakes. Your shared Rux balance is **" + result.balance + "**.");
+  } catch (error) {
+    return interaction.editReply((charged ? "Your Snowflakes were deducted, but the role could not be assigned. Please contact staff for a refund. " : "") + "Purchase failed: " + error.message);
+  }
+}
 function getLocalParts(date, timezone) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
