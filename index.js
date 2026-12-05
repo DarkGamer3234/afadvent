@@ -120,6 +120,31 @@ client.once("ready", async () => {
 });
 
 client.on("interactionCreate", async interaction => {
+  if (interaction.isButton() && interaction.customId.startsWith("frost_shop_buy:")) {
+    if (!interaction.guild) return interaction.reply({ content: "Use this shop in a server.", ephemeral: true });
+    const g = configs.guilds[interaction.guildId];
+    if (!g) return interaction.reply({ content: "This shop is no longer configured.", ephemeral: true });
+    g.shopRoles ||= []; g.balances ||= {};
+    const id = interaction.customId.slice("frost_shop_buy:".length);
+    const item = g.shopRoles.find(x => x.id === id);
+    if (!item) return interaction.reply({ content: "That reward is no longer available. Ask staff to post the shop again.", ephemeral: true });
+    const balance = g.balances[interaction.user.id] || 0;
+    if (balance < item.cost) return interaction.reply({ content: "You need " + (item.cost - balance) + " more snowflakes. Your balance is " + balance + ".", ephemeral: true });
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      const role = await interaction.guild.roles.fetch(item.roleId).catch(() => null);
+      const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe();
+      if (!role || role.managed || role.position >= botMember.roles.highest.position) return interaction.editReply("That role is unavailable. Please contact a server admin.");
+      const member = await interaction.guild.members.fetch(interaction.user.id);
+      if (member.roles.cache.has(role.id)) return interaction.editReply("You already have this role; you haven't been charged.");
+      await member.roles.add(role, "Frost Snowflake Shop purchase");
+      g.balances[interaction.user.id] = balance - item.cost;
+      saveData();
+      return interaction.editReply("Purchase complete! You received **" + role.name + "** for ❄️ " + item.cost + " snowflakes. Your new balance is **" + g.balances[interaction.user.id] + "**.");
+    } catch (error) {
+      return interaction.editReply("Purchase failed: " + error.message);
+    }
+  }
   if (!interaction.isChatInputCommand()) return;
   if (interaction.commandName === "snowflakes") {
     if (!interaction.guild) return interaction.reply({ content: "Use this command in a server.", ephemeral: true });
@@ -129,8 +154,27 @@ client.on("interactionCreate", async interaction => {
     g.balances[uid] ||= 0;
     if (sub === "balance") return interaction.reply({ content: "❄️ You have **" + g.balances[uid] + " snowflakes**.", ephemeral: true });
     if (sub === "shop") {
-      const desc = g.shopRoles.length ? g.shopRoles.map(x => "**" + x.id + " — " + x.name + "**\n❄️ " + x.cost + " snowflakes").join("\n\n") : "The shop is empty. Staff can add roles with /snowflakes addrole.";
-      return interaction.reply({ embeds: [new EmbedBuilder().setColor(0xF28C28).setTitle("❄️ Snowflake Shop").setDescription(desc)], ephemeral: true });
+      const embed = new EmbedBuilder()
+        .setColor(0xF28C28)
+        .setTitle("❄️ Frost Snowflake Shop")
+        .setDescription(g.shopRoles.length
+          ? "Spend your snowflakes on exclusive server roles!\n\n" + g.shopRoles.slice(0, 25).map(x => "**" + x.name + "** — ❄️ " + x.cost + " snowflakes").join("\n")
+          : "The shop is currently empty. Staff can add rewards with `/snowflakes addrole`.")
+        .setFooter({ text: "Frost • Select a button below to purchase a role" })
+        .setTimestamp();
+      const rows = [];
+      for (let i = 0; i < Math.min(g.shopRoles.length, 25); i += 5) {
+        const row = new ActionRowBuilder();
+        for (const item of g.shopRoles.slice(i, i + 5)) {
+          row.addComponents(new ButtonBuilder()
+            .setCustomId("frost_shop_buy:" + item.id)
+            .setLabel((item.name + " · " + item.cost + "❄️").slice(0, 80))
+            .setStyle(ButtonStyle.Secondary));
+        }
+        rows.push(row);
+      }
+      if (g.shopRoles.length > 25) embed.setFooter({ text: "Showing the first 25 rewards • Frost Shop" });
+      return interaction.reply({ embeds: [embed], components: rows, ephemeral: false });
     }
     if (["addrole", "remove", "grant"].includes(sub) && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
       return interaction.reply({ content: "You need Manage Server to do that.", ephemeral: true });
