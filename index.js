@@ -180,12 +180,6 @@ client.on("interactionCreate", async interaction => {
   if (sub === "setup") {
     const channel = interaction.options.getChannel("channel");
     const calendarUrl = interaction.options.getString("calendar_url");
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      return interaction.reply({ content: "Invalid time. Use 24-hour format such as 09:00 or 18:30.", ephemeral: true });
-    }
-    if (!validTimezone(timezone)) {
-      return interaction.reply({ content: "I don't recognise that timezone. Try Europe/London or UTC.", ephemeral: true });
-    }
     try { new URL(calendarUrl); } catch {
       return interaction.reply({ content: "Please provide a valid calendar URL beginning with https://", ephemeral: true });
     }
