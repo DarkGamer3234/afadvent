@@ -65,19 +65,16 @@ async function announce(guildId, day, dateKey, channelOverride) {
 }
 async function schedulerTick() {
   const now = new Date();
-  for (const [guildId, cfg] of Object.entries(configs.guilds)) {
+  if (now.getUTCHours() !== 0 || now.getUTCMinutes() !== 0) return;
+  const day = now.getUTCDate(), month = now.getUTCMonth() + 1, year = now.getUTCFullYear();
+  if (month !== 12 || day < 1 || day > 24) return;
+  const key = year + "-12-" + String(day).padStart(2, "0");
+  for (const [guildId] of Object.entries(configs.guilds)) {
     try {
-      const p = getLocalParts(now, cfg.timezone);
-      const day = Number(p.day);
-      if (Number(p.month) !== 12 || day < 1 || day > 24) continue;
-      if (`${p.hour}:${p.minute}` !== cfg.time) continue;
-      const key = `${p.year}-${p.month}-${p.day}`;
       if ((configs.sent[guildId] || []).includes(key)) continue;
       await announce(guildId, day, key);
-      console.log(`Announced Advent door ${day} in guild ${guildId}`);
-    } catch (error) {
-      console.error(`Advent announcement failed for guild ${guildId}:`, error.message);
-    }
+      console.log("Announced Advent door " + day + " in guild " + guildId + " at 00:00 GMT");
+    } catch (error) { console.error("Advent announcement failed for guild " + guildId + ":", error.message); }
   }
 }
 
