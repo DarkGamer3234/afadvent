@@ -160,8 +160,8 @@ const commands = [
     .addSubcommand(s => s.setName("disable").setDescription("Disable automatic announcements"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .toJSON(),
-  new SlashCommandBuilder().setName("snowflakes").setDescription("Frost snowflake rewards shop")
-    .addSubcommand(s => s.setName("balance").setDescription("Check your balance"))
+  new SlashCommandBuilder().setName("snowflakes").setDescription("Shared Rux Snowflake wallet and Frost rewards shop")
+    .addSubcommand(s => s.setName("balance").setDescription("Check your shared Rux Snowflake balance"))
     .addSubcommand(s => s.setName("shop").setDescription("Browse role rewards"))
     .addSubcommand(s => s.setName("setupshop").setDescription("Create Frost's six standard shop roles"))
     .addSubcommand(s => s.setName("addrole").setDescription("Create a role and add it to the shop")
