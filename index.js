@@ -91,6 +91,7 @@ const commands = [
   new SlashCommandBuilder().setName("snowflakes").setDescription("Frost snowflake rewards shop")
     .addSubcommand(s => s.setName("balance").setDescription("Check your balance"))
     .addSubcommand(s => s.setName("shop").setDescription("Browse role rewards"))
+    .addSubcommand(s => s.setName("setupshop").setDescription("Create Frost's six standard shop roles"))
     .addSubcommand(s => s.setName("addrole").setDescription("Create a role and add it to the shop")
       .addStringOption(o => o.setName("name").setDescription("Role name").setMaxLength(80).setRequired(true))
       .addIntegerOption(o => o.setName("cost").setDescription("Snowflake cost").setMinValue(1).setMaxValue(1000000).setRequired(true))
@@ -176,12 +177,52 @@ client.on("interactionCreate", async interaction => {
       if (g.shopRoles.length > 25) embed.setFooter({ text: "Showing the first 25 rewards • Frost Shop" });
       return interaction.reply({ embeds: [embed], components: rows, ephemeral: false });
     }
-    if (["addrole", "remove", "grant"].includes(sub) && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
+    if (["setupshop", "addrole", "remove", "grant"].includes(sub) && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
       return interaction.reply({ content: "You need Manage Server to do that.", ephemeral: true });
     if (sub === "grant") {
       const member = interaction.options.getUser("member", true), amount = interaction.options.getInteger("amount", true);
       g.balances[member.id] = (g.balances[member.id] || 0) + amount; saveData();
       return interaction.reply({ content: "Added " + amount + " snowflakes to " + member + ".", ephemeral: true });
+    }
+    if (sub === "setupshop") {
+      const rewards = [
+        { name: "Snowflake", cost: 100, colour: 0xB9E5FF },
+        { name: "Frostbite", cost: 250, colour: 0xC5D5E8 },
+        { name: "Glacier", cost: 500, colour: 0xB8C7FF },
+        { name: "Aurora", cost: 850, colour: 0xD9C8FF },
+        { name: "Arctic Royalty", cost: 1500, colour: 0xFFE0A3 },
+        { name: "Frost Legend", cost: 3000, colour: 0xF5C4D8 }
+      ];
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe();
+        if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+          return interaction.editReply("Frost needs the Manage Roles permission before it can create shop roles.");
+        }
+        let created = 0, alreadyListed = 0;
+        for (const reward of rewards) {
+          let role = interaction.guild.roles.cache.find(r => r.name === reward.name && !r.managed);
+          if (!role) role = await interaction.guild.roles.create({
+            name: reward.name, color: reward.colour, reason: "Frost standard Snowflake Shop setup"
+          });
+          if (role.position >= botMember.roles.highest.position) {
+            throw new Error("Move Frost's highest role above the " + reward.name + " role, then run /snowflakes setupshop again.");
+          }
+          if (g.shopRoles.some(item => item.roleId === role.id)) {
+            alreadyListed++;
+            continue;
+          }
+          g.shopRoles.push({ id: "role_" + role.id, roleId: role.id, name: reward.name, cost: reward.cost });
+          created++;
+        }
+        saveData();
+        return interaction.editReply("❄️ Frost shop setup complete! Added " + created + " roles to the shop" +
+          (alreadyListed ? " (" + alreadyListed + " were already listed)" : "") +
+          ". Run /snowflakes shop to post the public shop panel. Seasonal roles such as Christmas Spirit and Gingerbread can be added later with /snowflakes addrole.");
+      } catch (error) {
+        saveData();
+        return interaction.editReply("Shop setup stopped: " + error.message + " You can fix the role hierarchy and run /snowflakes setupshop again.");
+      }
     }
     if (sub === "addrole") {
       const name = interaction.options.getString("name", true), cost = interaction.options.getInteger("cost", true), colour = interaction.options.getString("colour") || "#ff9417";
