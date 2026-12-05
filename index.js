@@ -89,6 +89,22 @@ const commands = [
     .addSubcommand(s => s.setName("status").setDescription("Show the current announcement settings"))
     .addSubcommand(s => s.setName("disable").setDescription("Disable automatic announcements"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .toJSON(),
+  new SlashCommandBuilder().setName("snowflakes").setDescription("Frost snowflake rewards shop")
+    .addSubcommand(s => s.setName("balance").setDescription("Check your balance"))
+    .addSubcommand(s => s.setName("shop").setDescription("Browse role rewards"))
+    .addSubcommand(s => s.setName("addrole").setDescription("Create a role and add it to the shop")
+      .addStringOption(o => o.setName("name").setDescription("Role name").setMaxLength(80).setRequired(true))
+      .addIntegerOption(o => o.setName("cost").setDescription("Snowflake cost").setMinValue(1).setMaxValue(1000000).setRequired(true))
+      .addStringOption(o => o.setName("colour").setDescription("Hex colour, e.g. #ff9417").setMaxLength(7)))
+    .addSubcommand(s => s.setName("remove").setDescription("Remove a shop listing")
+      .addStringOption(o => o.setName("item").setDescription("Shop item ID").setRequired(true)))
+    .addSubcommand(s => s.setName("grant").setDescription("Give a member snowflakes")
+      .addUserOption(o => o.setName("member").setDescription("Member").setRequired(true))
+      .addIntegerOption(o => o.setName("amount").setDescription("Amount").setMinValue(1).setMaxValue(1000000).setRequired(true)))
+    .addSubcommand(s => s.setName("buy").setDescription("Buy a role reward")
+      .addStringOption(o => o.setName("item").setDescription("Shop item ID").setRequired(true)))
+    .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
     .toJSON()
 ];
 
@@ -106,7 +122,60 @@ client.once("ready", async () => {
 });
 
 client.on("interactionCreate", async interaction => {
-  if (!interaction.isChatInputCommand() || interaction.commandName !== "adventannounce") return;
+  if (!interaction.isChatInputCommand()) return;
+  if (interaction.commandName === "snowflakes") {
+    if (!interaction.guild) return interaction.reply({ content: "Use this command in a server.", ephemeral: true });
+    const g = configs.guilds[interaction.guildId] ||= {};
+    g.shopRoles ||= []; g.balances ||= {};
+    const sub = interaction.options.getSubcommand(), uid = interaction.user.id;
+    g.balances[uid] ||= 0;
+    if (sub === "balance") return interaction.reply({ content: "❄️ You have **" + g.balances[uid] + " snowflakes**.", ephemeral: true });
+    if (sub === "shop") {
+      const desc = g.shopRoles.length ? g.shopRoles.map(x => "**" + x.id + " — " + x.name + "**\n❄️ " + x.cost + " snowflakes").join("\n\n") : "The shop is empty. Staff can add roles with /snowflakes addrole.";
+      return interaction.reply({ embeds: [new EmbedBuilder().setColor(0xF28C28).setTitle("❄️ Snowflake Shop").setDescription(desc)], ephemeral: true });
+    }
+    if (["addrole", "remove", "grant"].includes(sub) && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
+      return interaction.reply({ content: "You need Manage Server to do that.", ephemeral: true });
+    if (sub === "grant") {
+      const member = interaction.options.getUser("member", true), amount = interaction.options.getInteger("amount", true);
+      g.balances[member.id] = (g.balances[member.id] || 0) + amount; saveData();
+      return interaction.reply({ content: "Added " + amount + " snowflakes to " + member + ".", ephemeral: true });
+    }
+    if (sub === "addrole") {
+      const name = interaction.options.getString("name", true), cost = interaction.options.getInteger("cost", true), colour = interaction.options.getString("colour") || "#ff9417";
+      if (!/^#[0-9a-fA-F]{6}$/.test(colour)) return interaction.reply({ content: "Use a hex colour such as #ff9417.", ephemeral: true });
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const role = await interaction.guild.roles.create({ name, color: colour, reason: "Frost Snowflake Shop reward" });
+        const item = { id: "role_" + role.id, roleId: role.id, name, cost };
+        g.shopRoles.push(item); saveData();
+        return interaction.editReply("Created role " + name + " and added it to the shop for " + cost + " snowflakes. Item ID: " + item.id);
+      } catch (error) { return interaction.editReply("Couldn't create the role. Give Frost Manage Roles and move its highest role above reward roles. " + error.message); }
+    }
+    if (sub === "remove") {
+      const id = interaction.options.getString("item", true), old = g.shopRoles.length;
+      g.shopRoles = g.shopRoles.filter(x => x.id !== id);
+      if (old === g.shopRoles.length) return interaction.reply({ content: "Shop item not found.", ephemeral: true });
+      saveData(); return interaction.reply({ content: "Removed the shop listing. The Discord role was not deleted.", ephemeral: true });
+    }
+    if (sub === "buy") {
+      const id = interaction.options.getString("item", true), item = g.shopRoles.find(x => x.id === id);
+      if (!item) return interaction.reply({ content: "That item isn't in the shop. Use /snowflakes shop.", ephemeral: true });
+      if (g.balances[uid] < item.cost) return interaction.reply({ content: "You need " + (item.cost - g.balances[uid]) + " more snowflakes.", ephemeral: true });
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const role = await interaction.guild.roles.fetch(item.roleId).catch(() => null);
+        if (!role || role.managed || role.position >= interaction.guild.members.me.roles.highest.position) return interaction.editReply("That role is unavailable. Contact a server admin.");
+        const member = await interaction.guild.members.fetch(uid);
+        if (member.roles.cache.has(role.id)) return interaction.editReply("You already have this role; you haven't been charged.");
+        await member.roles.add(role, "Frost Snowflake Shop purchase");
+        g.balances[uid] -= item.cost; saveData();
+        return interaction.editReply("Purchase complete! You received " + role.name + " for " + item.cost + " snowflakes.");
+      } catch (error) { return interaction.editReply("Purchase failed: " + error.message); }
+    }
+    return;
+  }
+  if (interaction.commandName !== "adventannounce") return;
   const sub = interaction.options.getSubcommand();
   const guildId = interaction.guildId;
   if (!guildId) return interaction.reply({ content: "Use this command in a server.", ephemeral: true });
