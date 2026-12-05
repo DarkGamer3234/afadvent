@@ -82,8 +82,6 @@ const commands = [
   new SlashCommandBuilder().setName("adventannounce").setDescription("Configure Frost's Advent Calendar announcements")
     .addSubcommand(s => s.setName("setup").setDescription("Set the daily announcement")
       .addChannelOption(o => o.setName("channel").setDescription("Where announcements should be posted").setRequired(true))
-      .addStringOption(o => o.setName("time").setDescription("Daily time in 24-hour format, e.g. 09:00").setRequired(true))
-      .addStringOption(o => o.setName("timezone").setDescription("Timezone, e.g. Europe/London").setRequired(true))
       .addStringOption(o => o.setName("calendar_url").setDescription("Link to your Advent Calendar").setRequired(true)))
     .addSubcommand(s => s.setName("test").setDescription("Send a preview announcement now"))
     .addSubcommand(s => s.setName("status").setDescription("Show the current announcement settings"))
@@ -181,8 +179,6 @@ client.on("interactionCreate", async interaction => {
   if (!guildId) return interaction.reply({ content: "Use this command in a server.", ephemeral: true });
   if (sub === "setup") {
     const channel = interaction.options.getChannel("channel");
-    const time = interaction.options.getString("time");
-    const timezone = interaction.options.getString("timezone");
     const calendarUrl = interaction.options.getString("calendar_url");
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
       return interaction.reply({ content: "Invalid time. Use 24-hour format such as 09:00 or 18:30.", ephemeral: true });
@@ -196,9 +192,9 @@ client.on("interactionCreate", async interaction => {
     if (!channel.isTextBased() || !channel.send) {
       return interaction.reply({ content: "Choose a text channel I can send messages in.", ephemeral: true });
     }
-    configs.guilds[guildId] = { channelId: channel.id, time, timezone, calendarUrl };
+    configs.guilds[guildId] = { ...(configs.guilds[guildId] || {}), channelId: channel.id, calendarUrl, shopRoles: configs.guilds[guildId]?.shopRoles || [], balances: configs.guilds[guildId]?.balances || {} };
     saveData();
-    return interaction.reply({ content: `❄️ Frost is set up! I'll announce doors 1–24 in ${channel} every day at **${time} (${timezone})** from December 1 to 24.`, ephemeral: true });
+    return interaction.reply({ content: `❄️ Frost is set up! I'll announce doors 1–24 in ${channel} every day at **00:00 GMT** from December 1 to 24.`, ephemeral: true });
   }
   if (sub === "disable") {
     delete configs.guilds[guildId];
@@ -208,7 +204,7 @@ client.on("interactionCreate", async interaction => {
   const cfg = configs.guilds[guildId];
   if (sub === "status") {
     if (!cfg) return interaction.reply({ content: "Frost isn't configured yet. Use `/adventannounce setup`.", ephemeral: true });
-    return interaction.reply({ content: `**Channel:** <#${cfg.channelId}>\n**Time:** ${cfg.time}\n**Timezone:** ${cfg.timezone}\n**Calendar:** ${cfg.calendarUrl}`, ephemeral: true });
+    return interaction.reply({ content: `**Channel:** <#${cfg.channelId}>\n**Unlock time:** 00:00 GMT (UTC), December 1–24\n**Calendar:** ${cfg.calendarUrl}`, ephemeral: true });
   }
   if (sub === "test") {
     if (!cfg) return interaction.reply({ content: "Set Frost up first with `/adventannounce setup`.", ephemeral: true });
