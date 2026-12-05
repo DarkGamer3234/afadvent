@@ -32,15 +32,24 @@ const RUX_API_URL = String(process.env.RUX_API_URL || "").replace(/\/+$/, "");
 const RUX_API_KEY = String(process.env.RUX_API_KEY || "");
 async function ruxSnowflakeRequest(payload) {
   if (!RUX_API_URL || !RUX_API_KEY) throw new Error("Frost is not linked to Rux yet. Set RUX_API_URL and RUX_API_KEY in Frost's environment variables.");
-  const response = await fetch(RUX_API_URL + "/api/internal/snowflakes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-rux-api-key": RUX_API_KEY },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12000)
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.ok) throw new Error(data.error || "Rux could not process the Snowflake request.");
-  return data;
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(RUX_API_URL + "/api/internal/snowflakes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-rux-api-key": RUX_API_KEY },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.error || "Rux could not process the Snowflake request.");
+      return data;
+    } catch (error) {
+      lastError = error;
+      if (error.message && !/fetch failed|timeout|network|socket|ECONN|aborted/i.test(error.message)) throw error;
+    }
+  }
+  throw new Error(lastError?.message || "Rux could not be reached.");
 }
 async function importLegacyBalance(guildId, userId, guildConfig) {
   guildConfig.balances ||= {};
