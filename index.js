@@ -192,22 +192,7 @@ client.on("interactionCreate", async interaction => {
     const id = interaction.customId.slice("frost_shop_buy:".length);
     const item = g.shopRoles.find(x => x.id === id);
     if (!item) return interaction.reply({ content: "That reward is no longer available. Ask staff to post the shop again.", ephemeral: true });
-    const balance = g.balances[interaction.user.id] || 0;
-    if (balance < item.cost) return interaction.reply({ content: "You need " + (item.cost - balance) + " more snowflakes. Your balance is " + balance + ".", ephemeral: true });
-    await interaction.deferReply({ ephemeral: true });
-    try {
-      const role = await interaction.guild.roles.fetch(item.roleId).catch(() => null);
-      const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe();
-      if (!role || role.managed || role.position >= botMember.roles.highest.position) return interaction.editReply("That role is unavailable. Please contact a server admin.");
-      const member = await interaction.guild.members.fetch(interaction.user.id);
-      if (member.roles.cache.has(role.id)) return interaction.editReply("You already have this role; you haven't been charged.");
-      await member.roles.add(role, "Frost Snowflake Shop purchase");
-      g.balances[interaction.user.id] = balance - item.cost;
-      saveData();
-      return interaction.editReply("Purchase complete! You received **" + role.name + "** for ❄️ " + item.cost + " snowflakes. Your new balance is **" + g.balances[interaction.user.id] + "**.");
-    } catch (error) {
-      return interaction.editReply("Purchase failed: " + error.message);
-    }
+    return purchaseShopItem(interaction, g, item);
   }
   if (!interaction.isChatInputCommand()) return;
   if (interaction.commandName === "snowflakes") {
@@ -216,7 +201,13 @@ client.on("interactionCreate", async interaction => {
     g.shopRoles ||= []; g.balances ||= {};
     const sub = interaction.options.getSubcommand(), uid = interaction.user.id;
     g.balances[uid] ||= 0;
-    if (sub === "balance") return interaction.reply({ content: "❄️ You have **" + g.balances[uid] + " snowflakes**.", ephemeral: true });
+    if (sub === "balance") {
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const balance = await getSharedBalance(interaction.guildId, uid, g);
+        return interaction.editReply("❄️ You have **" + balance + " Snowflakes** in your shared Rux wallet.");
+      } catch (error) { return interaction.editReply("Couldn't load your shared Snowflake balance: " + error.message); }
+    }
     if (sub === "shop") {
       const embed = new EmbedBuilder()
         .setColor(0xF28C28)
@@ -224,7 +215,7 @@ client.on("interactionCreate", async interaction => {
         .setDescription(g.shopRoles.length
           ? "Spend your snowflakes on exclusive server roles!\n\n" + g.shopRoles.slice(0, 25).map(x => "**" + x.name + "** — ❄️ " + x.cost + " snowflakes").join("\n")
           : "The shop is currently empty. Staff can add rewards with `/snowflakes addrole`.")
-        .setFooter({ text: "Frost • Select a button below to purchase a role" })
+        .setFooter({ text: "Frost • Purchases use your shared Rux Snowflake balance" })
         .setTimestamp();
       const rows = [];
       for (let i = 0; i < Math.min(g.shopRoles.length, 25); i += 5) {
@@ -244,8 +235,13 @@ client.on("interactionCreate", async interaction => {
       return interaction.reply({ content: "You need Manage Server to do that.", ephemeral: true });
     if (sub === "grant") {
       const member = interaction.options.getUser("member", true), amount = interaction.options.getInteger("amount", true);
-      g.balances[member.id] = (g.balances[member.id] || 0) + amount; saveData();
-      return interaction.reply({ content: "Added " + amount + " snowflakes to " + member + ".", ephemeral: true });
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const result = await adjustSharedBalance(interaction.guildId, member.id, amount,
+          "frost-grant-" + interaction.guildId + "-" + interaction.id,
+          "Staff Snowflake grant through Frost", g);
+        return interaction.editReply("Added ❄️ " + amount + " Snowflakes to " + member + ". Their shared Rux balance is now **" + result.balance + "**.");
+      } catch (error) { return interaction.editReply("Couldn't update the shared balance: " + error.message); }
     }
     if (sub === "setupshop") {
       const rewards = [
@@ -307,17 +303,7 @@ client.on("interactionCreate", async interaction => {
     if (sub === "buy") {
       const id = interaction.options.getString("item", true), item = g.shopRoles.find(x => x.id === id);
       if (!item) return interaction.reply({ content: "That item isn't in the shop. Use /snowflakes shop.", ephemeral: true });
-      if (g.balances[uid] < item.cost) return interaction.reply({ content: "You need " + (item.cost - g.balances[uid]) + " more snowflakes.", ephemeral: true });
-      await interaction.deferReply({ ephemeral: true });
-      try {
-        const role = await interaction.guild.roles.fetch(item.roleId).catch(() => null);
-        if (!role || role.managed || role.position >= interaction.guild.members.me.roles.highest.position) return interaction.editReply("That role is unavailable. Contact a server admin.");
-        const member = await interaction.guild.members.fetch(uid);
-        if (member.roles.cache.has(role.id)) return interaction.editReply("You already have this role; you haven't been charged.");
-        await member.roles.add(role, "Frost Snowflake Shop purchase");
-        g.balances[uid] -= item.cost; saveData();
-        return interaction.editReply("Purchase complete! You received " + role.name + " for " + item.cost + " snowflakes.");
-      } catch (error) { return interaction.editReply("Purchase failed: " + error.message); }
+      return purchaseShopItem(interaction, g, item);
     }
     return;
   }
